@@ -1,4 +1,5 @@
 import { activityLabels, feedbackType, type Activity, type Feedback, type PointerPhase } from './feedback.js';
+import { pointerMotionProgress } from './pointer-motion.js';
 
 type Point = { x: number; y: number };
 type Pointer = { host: HTMLDivElement; arrow: SVGElement; ring: HTMLDivElement; badge: HTMLDivElement };
@@ -109,8 +110,10 @@ function show(x: number, y: number, phase: PointerPhase): void {
   if (distance < 1) { paint(target); pulse(); return; }
   const duration = Math.min(420, Math.max(160, distance / 1.8)), start = performance.now();
   p.host.dataset.moving = 'true';
+  let firstFrame = true;
   const tick = (now: number) => {
-    const t = Math.min(1, Math.max(0, (now - start) / duration));
+    const t = pointerMotionProgress(now - start, duration, firstFrame);
+    firstFrame = false;
     const eased = 1 - (1 - t) ** 3;
     paint({ x: from.x + (x - from.x) * eased, y: from.y + (y - from.y) * eased });
     if (t < 1 && !reduced()) state.frame = requestAnimationFrame(tick);

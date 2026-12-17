@@ -11,7 +11,8 @@ export interface SetupOpenCommand { file: string; args: string[] }
  * to platform openers. No shell interpolation or user-authored URL is used. */
 export function setupOpenCommands(options: { platform?: NodeJS.Platform; brand: 'chrome' | 'edge'; extensionPath: string }): SetupOpenCommand[] {
   const platform = options.platform ?? process.platform;
-  const extensionPath = path.resolve(options.extensionPath);
+  const paths = platform === 'win32' ? path.win32 : path;
+  const extensionPath = paths.resolve(options.extensionPath);
   if (platform === 'darwin') {
     const application = options.brand === 'chrome' ? 'Google Chrome' : 'Microsoft Edge';
     const scheme = options.brand === 'chrome' ? 'chrome' : 'edge';
@@ -20,7 +21,14 @@ export function setupOpenCommands(options: { platform?: NodeJS.Platform; brand: 
       { file: '/usr/bin/open', args: ['-R', extensionPath] },
     ];
   }
-  throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic setup opening is currently implemented for macOS only');
+  if (platform === 'win32') {
+    const scheme = options.brand === 'chrome' ? 'chrome' : 'edge';
+    return [
+      { file: 'cmd.exe', args: ['/d', '/s', '/c', 'start', '', `${scheme}://extensions/`] },
+      { file: 'explorer.exe', args: [`/select,${extensionPath}`] },
+    ];
+  }
+  throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic setup opening is currently implemented for macOS and Windows only');
 }
 
 export async function openSetup(options: { platform?: NodeJS.Platform; brand: 'chrome' | 'edge'; extensionPath: string;

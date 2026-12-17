@@ -1,6 +1,6 @@
 # 安装、升级与故障处理
 
-当前正式支持范围为 macOS + Chrome，需要可正常对话的 DSH。CLI/Web 路径需要 Node.js ≥ 22.19 和 pnpm 11；Desktop 设置入口使用经过验证的内置运行时。Edge、Linux/Windows 完整安装和 Chrome 网上应用店分发尚未纳入正式支持。
+当前正式验收范围为 macOS + Chrome，需要可正常对话的 DSH。CLI/Web 路径需要 Node.js ≥ 22.19 和 pnpm 11；Desktop 设置入口使用经过验证的内置运行时。Edge 和 Windows 的自动配置代码已实现并加入自动化/CI 覆盖；在 Windows 实机上完成 Chrome 端到端验收前，仍按实验范围处理。Chrome 网上应用店分发尚未纳入正式支持。
 
 ## 推荐：DSH 内配置
 

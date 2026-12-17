@@ -8,14 +8,22 @@ export function defaultUploadRoots(home = homedir()): string[] {
   return [home];
 }
 
-/** Never uploadable even inside an allowed root: macOS app data holds cookies, keychains and tokens. */
-export function defaultForbiddenUploadDirs(home = homedir()): string[] {
-  return [path.join(home, 'Library')];
+/** Never uploadable even inside an allowed root: platform app data holds cookies, keychains and tokens. */
+export function defaultForbiddenUploadDirs(home = homedir(), platform = process.platform, env = process.env): string[] {
+  const paths = platform === 'win32' ? path.win32 : path;
+  const forbidden = [paths.join(home, 'Library')];
+  if (platform === 'win32') {
+    forbidden.push(paths.join(home, 'AppData'));
+    for (const value of [env.APPDATA, env.LOCALAPPDATA]) {
+      if (value?.trim()) forbidden.push(paths.normalize(value.trim()));
+    }
+  }
+  return [...new Set(forbidden)];
 }
 
 const denied = () => new BrowserError('POLICY_DENIED',
   'Upload files must be existing, non-hidden regular files inside an allowed upload folder '
-  + '(default: your home folder, excluding hidden files and ~/Library; the Broker accepts more with --upload-root). Ask the user to move the file there.');
+  + '(default: your home folder, excluding hidden files, ~/Library and Windows AppData; the Broker accepts more with --upload-root). Ask the user to move the file there.');
 
 async function canonical(file: string): Promise<string | undefined> {
   try { return await realpath(file); }

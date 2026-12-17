@@ -75,7 +75,9 @@ export function createSetupController(directory = defaultDirectory(), dependenci
           : 'ready';
     return { ...meta, extensionPath, extensionStaged: Boolean(stagedVersion), nextStep,
       versions: { broker: brokerVersion, staged: stagedVersion, running: runningVersions },
-      platform: dependencies.platform, supported: dependencies.platform === 'darwin', installing: Boolean(installation),
+      platform: dependencies.platform,
+      supported: dependencies.platform === 'darwin' || dependencies.platform === 'win32',
+      installing: Boolean(installation),
       policy: { approvalMode, browserAccessMode: report.connection.accessMode ?? 'unknown' }, report };
   };
   return async (endpoint: string, raw: unknown, signal: AbortSignal) => {
@@ -90,7 +92,9 @@ export function createSetupController(directory = defaultDirectory(), dependenci
     if (!valid) return { ok: false, error: { code: 'gateway/bad-request', message: 'Invalid setup request', details: {} } };
     try {
       if (endpoint === 'setup.status') return { ok: true, value: await status() };
-      if (dependencies.platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', '当前自动配置仅支持运行 DSH 的 macOS 主机。');
+      if (dependencies.platform !== 'darwin' && dependencies.platform !== 'win32') {
+        throw new BrowserError('UNSUPPORTED_CAPABILITY', '当前自动配置仅支持运行 DSH 的 macOS 或 Windows 主机。');
+      }
       if (endpoint === 'setup.open') {
         if (installation) throw new BrowserError('INSTALLATION_BUSY', '配置正在进行，请稍后重试。');
         const meta = await metadata();

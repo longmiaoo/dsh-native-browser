@@ -3,9 +3,11 @@ import { chmod, copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/prom
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BrowserError } from '../../contracts/src/index.js';
+import { secureWindowsPrivatePath, validateWindowsPrivatePath } from '../../platform/src/windows.js';
 
 const MAX_ENTRIES = 2048;
 const MAX_BYTES = 64 * 1024 * 1024;
+const paths = () => process.platform === 'win32' ? path.win32 : path;
 
 interface CopyBudget { entries: number; bytes: number }
 
@@ -15,7 +17,10 @@ function refused(): never {
 
 async function safeDirectory(directory: string): Promise<void> {
   const value = await lstat(directory);
-  if (!value.isDirectory() || value.isSymbolicLink() || value.uid !== process.getuid!() || (value.mode & 0o077)) refused();
+  if (!value.isDirectory() || value.isSymbolicLink()) refused();
+  if (process.platform === 'win32') {
+    await validateWindowsPrivatePath(directory).catch(() => refused());
+  } else if (value.uid !== process.getuid!() || (value.mode & 0o077)) refused();
 }
 
 async function copyTree(source: string, target: string, budget: CopyBudget): Promise<void> {
@@ -25,7 +30,7 @@ async function copyTree(source: string, target: string, budget: CopyBudget): Pro
   const entries = (await readdir(source, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     if (++budget.entries > MAX_ENTRIES) refused();
-    const from = path.join(source, entry.name), to = path.join(target, entry.name);
+    const from = paths().join(source, entry.name), to = paths().join(target, entry.name);
     const value = await lstat(from);
     if (entry.isDirectory()) {
       if (!value.isDirectory() || value.isSymbolicLink()) refused();
@@ -34,11 +39,12 @@ async function copyTree(source: string, target: string, budget: CopyBudget): Pro
       // pnpm legitimately hard-links immutable package-store files on Linux.
       // Reading those into a new private file is safe; never chmod/mutate the
       // source inode. Destination/runtime state still uses private single links.
-      if (!value.isFile() || value.isSymbolicLink() || value.uid !== process.getuid!() || value.size > MAX_BYTES) refused();
+      if (!value.isFile() || value.isSymbolicLink() || value.size > MAX_BYTES
+        || (process.platform !== 'win32' && value.uid !== process.getuid!())) refused();
       budget.bytes += value.size;
       if (budget.bytes > MAX_BYTES) refused();
       await copyFile(from, to, constants.COPYFILE_EXCL);
-      await chmod(to, 0o600);
+      if (process.platform !== 'win32') await chmod(to, 0o600);
     } else refused();
   }
 }
@@ -47,20 +53,26 @@ async function copyTree(source: string, target: string, budget: CopyBudget): Pro
  * The final directory is swapped under a private runtime directory, so a later
  * package update does not invalidate the directory selected in Chrome. */
 export async function stageExtension(source: string, destination: string): Promise<{ path: string; files: number; bytes: number }> {
-  const sourceDirectory = path.resolve(source), destinationDirectory = path.resolve(destination);
-  const parent = path.dirname(destinationDirectory);
-  try { await mkdir(parent, { mode: 0o700 }); }
+  const sourceDirectory = paths().resolve(source), destinationDirectory = paths().resolve(destination);
+  const parent = paths().dirname(destinationDirectory);
+  let createdParent = false;
+  try { await mkdir(parent, { mode: 0o700 }); createdParent = true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  if (process.platform === 'win32' && createdParent) {
+    await secureWindowsPrivatePath(parent, 'directory').catch(() => refused());
+  }
   await safeDirectory(parent);
-  const temporary = path.join(parent, `.extension-${randomUUID()}.tmp`);
-  const backup = path.join(parent, `.extension-${randomUUID()}.old`);
+  const temporary = paths().join(parent, `.extension-${randomUUID()}.tmp`);
+  const backup = paths().join(parent, `.extension-${randomUUID()}.old`);
   const budget: CopyBudget = { entries: 0, bytes: 0 };
   let movedOld = false, movedNew = false;
   try {
     await copyTree(sourceDirectory, temporary, budget);
     try {
       const existing = await lstat(destinationDirectory);
-      if (!existing.isDirectory() || existing.isSymbolicLink() || existing.uid !== process.getuid!() || (existing.mode & 0o077)) refused();
+      if (!existing.isDirectory() || existing.isSymbolicLink()
+        || (process.platform === 'win32' ? false : existing.uid !== process.getuid!() || Boolean(existing.mode & 0o077))) refused();
+      if (process.platform === 'win32') await validateWindowsPrivatePath(destinationDirectory).catch(() => refused());
       await rename(destinationDirectory, backup);
       movedOld = true;
     } catch (error) {

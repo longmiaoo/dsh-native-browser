@@ -30,6 +30,8 @@ Chrome is the first production target. Browser-independent contracts are require
 
 ## Before opening a change
 
+Local `pnpm build` also cross-compiles the small Windows launchers with Go (`GOOS=windows`, `CGO_ENABLED=0`). Install Go 1.26+ for local builds; published npm tarballs include the compiled launchers.
+
 1. Read the [current plan](docs/plans/browser-runtime-plan-v2.zh-CN.md) and [implementation progress](docs/implementation-progress.md).
 2. Keep protocol changes versioned and backward-compatible within a minor release.
 3. Add deterministic tests for lifecycle, cancellation and stale-target behavior.

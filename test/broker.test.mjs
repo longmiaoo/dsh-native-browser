@@ -286,7 +286,14 @@ test('native host child injects auth only on local IPC and streams provider call
 test('Chrome and Edge host paths vary without duplicating runtime', () => {
   assert.equal(manifestDirectory('chrome', 'darwin', '/home/test'), '/home/test/Library/Application Support/Google/Chrome/NativeMessagingHosts');
   assert.equal(manifestDirectory('edge', 'darwin', '/home/test'), '/home/test/Library/Application Support/Microsoft Edge/NativeMessagingHosts');
-  assert.throws(() => manifestDirectory('chrome', 'win32', 'x'), e => e.code === 'UNSUPPORTED_CAPABILITY');
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = 'C:\\Users\\test\\AppData\\Local';
+  try {
+    assert.equal(manifestDirectory('chrome', 'win32', 'C:\\Users\\test'), 'C:\\Users\\test\\AppData\\Local\\dsh-native-browser\\native-messaging\\chrome');
+    assert.equal(manifestDirectory('edge', 'win32', 'C:\\Users\\test'), 'C:\\Users\\test\\AppData\\Local\\dsh-native-browser\\native-messaging\\edge');
+  } finally {
+    if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
+  }
 });
 
 test('Broker restart recovers only private metadata, rejects changed payloads and never restores a lease', async t => {

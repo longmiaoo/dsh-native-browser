@@ -183,13 +183,18 @@ async function startOwnedBroker(options: BrokerOptions, allowed: Set<string>, ow
     server.listen(state.socket, () => { server.removeListener('error', reject); resolve(); });
   });
   try {
-    await chmod(state.socket, 0o600);
+    if (process.platform !== 'win32') await chmod(state.socket, 0o600);
     // Both process-lifetime ownership and a bound socket precede journal recovery or writes.
     journal = await FileActionJournal.open(options.directory, deriveSecret(state.token, 'journal-mac/v1'), { fileName: journalFile });
     // The v1 journal was MACed with the auth token itself and cannot be verified under the derived key.
     // Its records are retired (only 24h of replay protection); never follow a link.
     const legacy = path.join(options.directory, legacyJournalFile);
-    if ((await lstat(legacy).catch(() => undefined))?.isFile()) await unlink(legacy);
+    try {
+      const legacyStat = await lstat(legacy);
+      if (legacyStat.isFile() && !legacyStat.isSymbolicLink()) await unlink(legacy);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     runtime = new BrowserRuntime(async request => personal || allowed.has(originOf(request.tab.url)), undefined, journal,
       { leaseScope: personal ? 'tab' : 'origin' });
     markReady();

@@ -82,7 +82,9 @@ Chrome 扩展尚未上架商店，首次仍需你确认加载；点击配置后�
 
 ## 开始试用
 
-正式版 `0.2.4` 的支持范围是 **macOS + Google Chrome**，需要已能正常对话的 DSH。CLI/Web 安装需要 Node.js ≥ 22.19 和 pnpm 11；Desktop 配置复用经过验证的内置运行时。宿主声明为 `>=0.1.5-rc.1 <0.3.0`；已验证的宿主组件版本为 `0.1.5-rc.1` 和 `0.2.1-rc.3`。Chrome 最低清单版本为 125，验收使用的版本见[发布验收记录](docs/releases/0.1.0-acceptance.zh-CN.md)。Edge、Windows 和 Linux 的完整安装体验仍属实验范围。
+正式版 `0.2.4` 的正式验收范围是 **macOS + Google Chrome**，需要已能正常对话的 DSH。CLI/Web 安装需要 Node.js ≥ 22.19 和 pnpm 11；Desktop 配置复用经过验证的内置运行时。宿主声明为 `>=0.1.5-rc.1 <0.3.0`；已验证的宿主组件版本为 `0.1.5-rc.1` 和 `0.2.1-rc.3`。Chrome 最低清单版本为 125，验收使用的版本见[发布验收记录](docs/releases/0.1.0-acceptance.zh-CN.md)。Edge、Windows 和 Linux 的完整安装体验仍属实验范围。
+
+Windows 配置入口已进入实现和自动化验证阶段：安装器会注册当前用户的 Chrome/Edge Native Messaging 注册表、Windows 登录自启项，并使用 Named Pipe。Windows 实机 Chrome 端到端验收仍需单独完成；没有 Windows 设备时可通过 Windows CI 复核。
 
 ### 推荐：在 DSH 内完成配置（0.2.4）
 

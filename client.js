@@ -256,7 +256,7 @@ window.__ModuleLoader__.load({
             waiting && h('p', { role: 'status', className: 'nb-note' }, t('正在处理，请稍候。关闭此页面不会撤销已经开始的配置。', 'Working. Closing this page does not undo setup already started.'))),
           modeMismatch && h('p', { role: 'alert', className: 'nb-message' }, t('插件为个人模式，但后台为受限模式。请点击“完成浏览器配置”启用匹配的个人后台，或显式选择受限审批配置。',
             'The plugin uses personal mode but the Broker is restricted. Run Set up Chrome for a matching personal Broker, or explicitly configure restricted approvals.')),
-          status?.supported === false && h('p', { role: 'alert', className: 'nb-message' }, t('自动配置目前仅支持 macOS；其他系统请参考安装文档。', 'Automatic setup currently supports macOS only. See the installation guide for other systems.')),
+          status?.supported === false && h('p', { role: 'alert', className: 'nb-message' }, t('自动配置目前仅支持 macOS 和 Windows；其他系统请参考安装文档。', 'Automatic setup currently supports macOS and Windows. See the installation guide for other systems.')),
           notice && h('p', { role: 'status', className: 'nb-message' }, notice),
           error && h('p', { role: 'alert', className: 'nb-message' }, error),
           status?.extensionStaged && h(ready || needsUpdate ? 'details' : 'section', { className: ready || needsUpdate ? undefined : 'nb-card' },
@@ -264,14 +264,14 @@ window.__ModuleLoader__.load({
               : h('h3', null, t('Chrome 最后一步', 'Final Chrome step')),
             !ready && !reloadRequired && h('ol', null,
               h('li', null, t('打开 Chrome 扩展管理页，开启右上角“开发者模式”。', 'Open Chrome extensions and enable Developer mode.')),
-              h('li', null, t('点击“加载已解压的扩展程序”。在选择目录窗口按 ⌘⇧G，粘贴下方目录并选择。', 'Click Load unpacked. Press ⌘⇧G in the folder picker, paste the path below and select it.')),
+              h('li', null, t('点击“加载已解压的扩展程序”。在选择目录窗口粘贴下方目录并选择；macOS 可按 ⌘⇧G 定位目录。', 'Click Load unpacked. Paste the path below in the folder picker and select it; on macOS use ⌘⇧G to locate a hidden folder.')),
               h('li', null, accessMode === 'restricted'
                 ? t('在扩展弹窗中允许目标标签页，然后点击“检查连接”。', 'Allow the target tab in the extension popup, then check the connection.')
                 : t('加载扩展后回到此页点击“检查连接”；个人模式无需逐页授权。', 'After loading the extension, check the connection here; personal mode needs no per-tab consent.'))),
             h('input', { 'aria-label': t('扩展目录', 'Extension directory'), readOnly: true, value: status.extensionPath, onFocus: e => e.target.select() }),
             h('button', { type: 'button', onClick: async () => {
               try { await navigator.clipboard.writeText(status.extensionPath); setNotice(t('已复制扩展目录。', 'Extension path copied.')); }
-              catch { setError(t('请点击目录文本，按 ⌘C 复制。', 'Select the path and press ⌘C to copy.')); }
+              catch { setError(t('请点击目录文本并复制。', 'Select the path and copy it.')); }
             } }, t('复制扩展目录', 'Copy extension path')),
             h('p', { className: 'nb-note' }, t('选择整个 chrome 文件夹。已加载过此目录？升级后点扩展卡片的“重新加载”即可。', 'Select the whole chrome folder. Already loaded? Click Reload on its extension card after updating.')),
             !reloadRequired && !modeMismatch && (ready || status?.nextStep === 'connect') && h('div', { className: 'nb-actions' }, button(t('完成浏览器配置', 'Set up Chrome'), 'setup.install', !status?.supported),
@@ -286,8 +286,8 @@ window.__ModuleLoader__.load({
             } }, t('复制试用指令', 'Copy first-task prompt'))),
           h(TaskPanel),
           h('details', null, h('summary', null, t('配置与权限说明', 'Setup and permissions')),
-            h('p', null, t('在运行 DSH 的 Mac 上配置 Chrome 连接，并启动登录后自动运行的本地服务。个人模式允许助手接管此 Chrome 的普通网页，无需逐页授权；DSH 自身权限、Stop 和交还控制仍生效。',
-              'Connects Chrome on the Mac running DSH and starts a login service. Personal mode allows ordinary tabs without per-tab consent; DSH permissions, Stop and handoff still apply.')),
+            h('p', null, t('在运行 DSH 的 Mac 或 Windows 主机上配置 Chrome 连接，并启动登录后自动运行的本地服务。个人模式允许助手接管此 Chrome 的普通网页，无需逐页授权；DSH 自身权限、Stop 和交还控制仍生效。',
+              'Connects Chrome on the Mac or Windows host running DSH and starts a login service. Personal mode allows ordinary tabs without per-tab consent; DSH permissions, Stop and handoff still apply.')),
             h('p', null, t('如果远程连接了另一台机器上的 DSH，这里配置的是那台主机，不能配置你面前的电脑。', 'If DSH runs on a remote machine, setup affects that host, not the computer in front of you.'))),
           approvalMode && h('p', { className: 'nb-note' }, t('插件审批：', 'Plugin approval: ') + ({
             personal: t('个人模式，不额外逐次询问；仍遵循 DSH 的权限设置。', 'Personal mode, no extra per-action prompts; DSH permissions still apply.'),

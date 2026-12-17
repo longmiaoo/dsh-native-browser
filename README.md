@@ -85,7 +85,9 @@ Results depend on the page, model and permission configuration. Start with the p
 
 ## Try it
 
-Version **0.2.4 supports macOS + Google Chrome**. You need a working DSH installation. CLI/Web setups require Node.js ≥ 22.19 and pnpm 11; Desktop setup uses its verified built-in runtime. The declared DSH range is `>=0.1.5-rc.1 <0.3.0`; recorded host-component checks cover `0.1.5-rc.1` and `0.2.1-rc.3`. Chrome's manifest minimum is 125; see the [release acceptance record](docs/releases/0.1.0-acceptance.zh-CN.md) for tested versions. Edge and complete Linux/Windows installation remain experimental.
+Version **0.2.4's formally accepted scope is macOS + Google Chrome**. You need a working DSH installation. CLI/Web setups require Node.js ≥ 22.19 and pnpm 11; Desktop setup uses its verified built-in runtime. The declared DSH range is `>=0.1.5-rc.1 <0.3.0`; recorded host-component checks cover `0.1.5-rc.1` and `0.2.1-rc.3`. Chrome's manifest minimum is 125; see the [release acceptance record](docs/releases/0.1.0-acceptance.zh-CN.md) for tested versions. Edge and complete Linux/Windows installation remain experimental.
+
+The Windows setup path is implemented and covered by automated/fake-registry checks: the installer registers the current user's Chrome/Edge Native Messaging host, a login Broker entry, and a Named Pipe endpoint. A real Windows + Chrome end-to-end run is still required on Windows CI or a Windows machine.
 
 ### Recommended: setup inside DSH (0.2.4)
 

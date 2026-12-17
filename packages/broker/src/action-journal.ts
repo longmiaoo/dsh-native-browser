@@ -4,6 +4,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BrowserError, type ActionResult } from '../../contracts/src/index.js';
 import { journalKinds, type ActionJournal, type JournalKind, type RecoveryRecord } from '../../contracts/src/journal.js';
+import { validateWindowsPrivatePath } from '../../platform/src/windows.js';
 
 type Stored = { v: 1; key: string; hash: string; kind: JournalKind; at: number; expires: number;
   state: 'reserved' | 'settled'; dispatch: 'notDispatched' | 'dispatched'; priorOutcome?: ActionResult['outcome'] };
@@ -12,7 +13,7 @@ const hex = /^[a-f0-9]{64}$/;
 export const legacyJournalFile = 'action-journal.jsonl';
 const unavailable = () => new BrowserError('JOURNAL_UNAVAILABLE', 'Action journal is unavailable; no new action may dispatch');
 
-/** One writer, owned by the Broker after binding its exclusive socket. Unix local disk only. */
+/** One writer, owned by the Broker after binding its exclusive endpoint. */
 export class FileActionJournal implements ActionJournal {
   private readonly records = new Map<string, Stored>();
   private readonly active = new Set<string>();
@@ -31,7 +32,14 @@ export class FileActionJournal implements ActionJournal {
     maxEntries?: number; maxBytes?: number; ttlMs?: number; now?: () => number; fileName?: string;
   } = {}): Promise<FileActionJournal> {
     const dir = await lstat(directory);
-    if (!dir.isDirectory() || dir.isSymbolicLink() || dir.uid !== process.getuid?.() || dir.mode & 0o077 || !hex.test(secret)) {
+    if (!dir.isDirectory() || dir.isSymbolicLink() || !hex.test(secret)) {
+      throw new BrowserError('POLICY_DENIED', 'Journal requires a private user-owned directory and local secret');
+    }
+    if (process.platform === 'win32') {
+      await validateWindowsPrivatePath(directory).catch(() => {
+        throw new BrowserError('POLICY_DENIED', 'Journal requires a private user-owned directory and local secret');
+      });
+    } else if (dir.uid !== process.getuid?.() || dir.mode & 0o077) {
       throw new BrowserError('POLICY_DENIED', 'Journal requires a private user-owned directory and local secret');
     }
     const limits = { maxEntries: options.maxEntries ?? 10000, maxBytes: options.maxBytes ?? 20 * 1024 * 1024,
@@ -42,7 +50,10 @@ export class FileActionJournal implements ActionJournal {
     const file = path.join(directory, fileName);
     // NOFOLLOW rejects symlinks; NONBLOCK avoids hanging on a substituted FIFO before fstat.
     let fd: FileHandle;
-    try { fd = await open(file, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600); }
+    try {
+      fd = await open(file, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND
+        | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
+    }
     catch (error) {
       if (['ELOOP', 'EISDIR', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) {
         throw new BrowserError('POLICY_DENIED', 'Journal path must be an accessible private regular file');
@@ -52,7 +63,12 @@ export class FileActionJournal implements ActionJournal {
     const journal = new FileActionJournal(directory, secret, fd, limits, options.now ?? Date.now, fileName);
     try {
       const stat = await fd.stat();
-      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== dir.uid || stat.mode & 0o077) throw new BrowserError('POLICY_DENIED', 'Journal must be a private, singly-linked regular file');
+      if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.uid !== dir.uid || Boolean(stat.mode & 0o077)))) {
+        throw new BrowserError('POLICY_DENIED', 'Journal must be a private regular file');
+      }
+      if (process.platform === 'win32') await validateWindowsPrivatePath(file).catch(() => {
+        throw new BrowserError('POLICY_DENIED', 'Journal must be a private regular file');
+      });
       if (stat.size > limits.maxBytes) throw new BrowserError('JOURNAL_FULL', 'Journal exceeds its byte limit');
       const data = await fd.readFile(); journal.bytes = data.length;
       const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
@@ -148,7 +164,8 @@ export class FileActionJournal implements ActionJournal {
     });
   }
   private async syncDirectory() {
-    const dir = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    if (process.platform === 'win32') return;
+    const dir = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0));
     try { await dir.sync(); } finally { await dir.close(); }
   }
   private async compact(force = false): Promise<void> {
@@ -157,15 +174,39 @@ export class FileActionJournal implements ActionJournal {
     const temporary = path.join(this.directory, `.action-journal-${randomUUID()}.tmp`);
     let fd: FileHandle | undefined;
     try {
-      fd = await open(temporary, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+      fd = await open(temporary, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_APPEND
+        | (constants.O_NOFOLLOW ?? 0), 0o600);
       const data = Buffer.concat(retained.map(record => this.line(record)));
       await fd.writeFile(data); await fd.sync();
-      await rename(temporary, path.join(this.directory, this.fileName));
-      await this.syncDirectory();
-      const old = this.fd; this.fd = fd; fd = undefined; await old.close();
+      if (process.platform === 'win32') {
+        // Windows refuses to replace a file while the old handle is open.
+        // Stop writes, close the old handle, replace, then reopen the new one.
+        await fd.close(); fd = undefined;
+        await this.fd.close();
+        await rename(temporary, path.join(this.directory, this.fileName));
+        await validateWindowsPrivatePath(path.join(this.directory, this.fileName)).catch(() => { throw unavailable(); });
+        const reopened = await open(path.join(this.directory, this.fileName),
+          constants.O_RDWR | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0), 0o600);
+        this.fd = reopened;
+      } else {
+        await rename(temporary, path.join(this.directory, this.fileName));
+        await this.syncDirectory();
+        const old = this.fd; this.fd = fd; fd = undefined; await old.close();
+      }
       this.records.clear(); for (const v of retained) this.records.set(v.key, v);
       this.bytes = data.length;
-    } catch { this.failed = true; throw unavailable(); }
+    } catch {
+      // If replacement failed after the old handle was closed on Windows,
+      // reopen the original journal when possible so the error remains bounded.
+      if (process.platform === 'win32') {
+        try {
+          this.fd = await open(path.join(this.directory, this.fileName),
+            constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0), 0o600);
+        } catch { /* leave the journal failed closed */ }
+      }
+      await unlink(temporary).catch(() => {});
+      this.failed = true; throw unavailable();
+    }
     finally { await fd?.close(); await unlink(temporary).catch(() => {}); }
   }
   close(): Promise<void> {

@@ -1,10 +1,16 @@
-import { execFile } from 'node:child_process';
-import { lstat, mkdir, unlink } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { lstat, mkdir, readFile, unlink } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { BrowserError } from '../../contracts/src/index.js';
-import { commitFiles, snapshot } from './files.js';
+import { commitFiles, removeInstallationFile, snapshot } from './files.js';
+import { windowsLauncherAsset } from './install.js';
+import {
+  deleteRegistryValue, parseWindowsRunValue, readRegistryValue, readWindowsProcess, sameWindowsPath,
+  WINDOWS_BROKER_RUN_VALUE, WINDOWS_RUN_REGISTRATION_KEY,
+  windowsServiceEntryPath, windowsRunValue, writeRegistryValue, type CommandRunner,
+} from '../../platform/src/windows.js';
 
 const execFileAsync = promisify(execFile);
 export const SERVICE_LABEL = 'com.longmiaoo.dsh-native-browser.broker';
@@ -19,6 +25,9 @@ export interface BrokerServiceOptions {
   uploadRoots?: string[];
   plistDirectory?: string;
   launchctl?: (args: string[]) => Promise<void>;
+  registryRunner?: CommandRunner;
+  startRunner?: (file: string) => Promise<void>;
+  stopRunner?: (entry: string, directory: string) => Promise<void>;
 }
 
 export interface BrokerServiceResult {
@@ -31,8 +40,67 @@ export interface BrokerServiceResult {
 }
 
 export function servicePlistDirectory(platform = process.platform, home = homedir()): string {
-  if (platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic Broker service is currently implemented for macOS only');
+  if (platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'LaunchAgents directories are macOS-only');
   return path.join(home, 'Library', 'LaunchAgents');
+}
+
+const WINDOWS_RUN_KEY = WINDOWS_RUN_REGISTRATION_KEY;
+const WINDOWS_RUN_VALUE = WINDOWS_BROKER_RUN_VALUE;
+const windowsRunner = (options: { registryRunner?: CommandRunner }): CommandRunner | undefined => options.registryRunner;
+
+async function startWindowsService(entry: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(entry, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
+
+async function stopWindowsService(_entry: string, directory: string): Promise<void> {
+  const pidFile = path.win32.join(path.win32.resolve(directory), 'broker.pid');
+  let pid: number;
+  try { pid = Number((await readFile(pidFile, 'utf8')).trim()); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return;
+  try { process.kill(pid, 0); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EPERM') return; }
+  // A stale PID may have been reused by an unrelated process. Only stop a
+  // process whose executable/command line still match this runtime's broker.
+  let config: { node?: unknown; cli?: unknown };
+  try {
+    const configBefore = await snapshot(path.win32.join(path.win32.resolve(directory), 'broker-service.json'), 32768);
+    if (!configBefore) return;
+    config = JSON.parse(configBefore.bytes.toString('utf8')) as { node?: unknown; cli?: unknown };
+  } catch { return; }
+  if (typeof config.node !== 'string' || typeof config.cli !== 'string') return;
+  const info = await readWindowsProcess(pid);
+  if (!info) return;
+  if (!sameWindowsPath(info.executable, config.node)) return;
+  const commandLine = info.commandLine.toLowerCase();
+  if (!commandLine.includes(config.cli.toLowerCase())
+    || !commandLine.includes(`--runtime-dir=${path.win32.resolve(directory)}`.toLowerCase())) return;
+  try { process.kill(pid, 'SIGTERM'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+    throw error;
+  }
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    let alive = true;
+    try { process.kill(pid, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EPERM') alive = false;
+    }
+    const pidStillPresent = await readFile(pidFile, 'utf8').then(value => value.trim() === String(pid)).catch(() => false);
+    if (!alive && !pidStillPresent) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new BrowserError('INSTALLATION_FAILED', 'The Windows Broker process did not stop before the service update. Stop it manually and retry.');
+}
+
+async function removeWindowsPid(directory: string): Promise<void> {
+  const file = path.win32.join(path.win32.resolve(directory), 'broker.pid');
+  const before = await snapshot(file, 64);
+  if (before) await removeInstallationFile(file, before, 64);
 }
 
 const xml = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -65,7 +133,15 @@ async function waitForServiceRemoval(): Promise<void> {
 
 /** One per-user service owns one runtime. A custom install must not replace or
  * stop the Broker serving another runtime/profile. */
-export async function checkServiceOwner(directory: string, plistDirectory?: string): Promise<void> {
+export async function checkServiceOwner(directory: string, plistDirectory?: string, runner?: CommandRunner): Promise<void> {
+  if (process.platform === 'win32') {
+    const current = await readRegistryValue(WINDOWS_RUN_KEY, WINDOWS_RUN_VALUE, runner);
+    const expected = windowsServiceEntryPath(directory);
+    if (current && (!parseWindowsRunValue(current) || !sameWindowsPath(parseWindowsRunValue(current)!, expected))) {
+      throw new BrowserError('POLICY_DENIED', 'The installed Broker service belongs to a different runtime. Uninstall that service with its original --runtime-dir before changing runtimes.');
+    }
+    return;
+  }
   const plist = path.join(path.resolve(plistDirectory ?? servicePlistDirectory()), `${SERVICE_LABEL}.plist`);
   const before = await snapshot(plist, 32768);
   if (before && !before.bytes.toString('utf8').includes(`<string>--runtime-dir=${xml(path.resolve(directory))}</string>`)) {
@@ -76,7 +152,47 @@ export async function checkServiceOwner(directory: string, plistDirectory?: stri
 /** Install or refresh one user LaunchAgent. Existing file content is validated by
  * the shared bounded atomic writer; no root privilege or system-wide policy is used. */
 export async function installBrokerService(options: BrokerServiceOptions): Promise<BrokerServiceResult> {
-  if (process.platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic Broker service is currently implemented for macOS only');
+  if (process.platform === 'win32') {
+    await checkServiceOwner(options.directory, options.plistDirectory, windowsRunner(options));
+    const directory = path.win32.resolve(options.directory);
+    const entry = windowsServiceEntryPath(directory);
+    const configPath = path.win32.join(directory, 'broker-service.json');
+    const serviceConfig = {
+      node: path.win32.resolve(options.nodePath ?? process.execPath),
+      cli: path.win32.resolve(options.cliPath),
+      directory,
+      electronRunAsNode: options.electronRunAsNode ?? false,
+      accessMode: options.accessMode,
+      allowedOrigins: options.allowedOrigins ?? [],
+      uploadRoots: (options.uploadRoots ?? []).map(root => path.win32.resolve(root)),
+    };
+    if ((serviceConfig.accessMode !== 'restricted' && serviceConfig.accessMode !== 'personal')
+      || (serviceConfig.accessMode === 'restricted' && serviceConfig.allowedOrigins.length === 0)
+      || serviceConfig.allowedOrigins.some(origin => typeof origin !== 'string' || !origin)
+      || serviceConfig.uploadRoots.some(root => !path.win32.isAbsolute(root))) {
+      throw new BrowserError('INVALID_REQUEST', 'Invalid Windows Broker service configuration');
+    }
+    const current = await readRegistryValue(WINDOWS_RUN_KEY, WINDOWS_RUN_VALUE, options.registryRunner);
+    if (current && (!parseWindowsRunValue(current) || !sameWindowsPath(parseWindowsRunValue(current)!, entry))) {
+      throw new BrowserError('POLICY_DENIED', 'The installed Broker service belongs to a different runtime. Uninstall that service with its original --runtime-dir before changing runtimes.');
+    }
+    const [executable, oldExecutable, oldConfig] = await Promise.all([
+      windowsLauncherAsset('broker-host.exe'), snapshot(entry, 8 * 1024 * 1024), snapshot(configPath, 32768),
+    ]);
+    await (options.stopRunner ?? stopWindowsService)(entry, directory);
+    await commitFiles([
+      { file: entry, before: oldExecutable, bytes: executable, mode: 0o700, limit: 8 * 1024 * 1024 },
+      { file: configPath, before: oldConfig, bytes: Buffer.from(JSON.stringify(serviceConfig, null, 2) + '\n'), mode: 0o600 },
+    ]);
+    await writeRegistryValue(WINDOWS_RUN_KEY, windowsRunValue(entry, 'win32'), WINDOWS_RUN_VALUE, options.registryRunner).catch(() => {
+      throw new BrowserError('INSTALLATION_FAILED', 'Could not register the Windows Broker login service in HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run.');
+    });
+    await (options.startRunner ?? startWindowsService)(entry).catch(() => {
+      throw new BrowserError('INSTALLATION_FAILED', 'The Windows Broker login service was registered but could not be started now. Sign out and back in, or run install again.');
+    });
+    return { label: SERVICE_LABEL, plist: entry, scope: 'current-user', loaded: true, stdoutLog: path.join(directory, 'broker.stdout.log'), stderrLog: path.join(directory, 'broker.stderr.log') };
+  }
+  if (process.platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic Broker service is currently implemented for macOS and Windows only');
   await checkServiceOwner(options.directory, options.plistDirectory);
   const directory = path.resolve(options.directory);
   const nodePath = path.resolve(options.nodePath ?? process.execPath);
@@ -107,8 +223,25 @@ export async function installBrokerService(options: BrokerServiceOptions): Promi
   return { label: SERVICE_LABEL, plist, scope, loaded: true, stdoutLog, stderrLog };
 }
 
-export async function uninstallBrokerService(options: { directory: string; plistDirectory?: string; launchctl?: (args: string[]) => Promise<void> }): Promise<{ removed: boolean; plist: string }> {
-  if (process.platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic Broker service is currently implemented for macOS only');
+export async function uninstallBrokerService(options: { directory: string; plistDirectory?: string; launchctl?: (args: string[]) => Promise<void>; registryRunner?: CommandRunner; stopRunner?: (entry: string, directory: string) => Promise<void> }): Promise<{ removed: boolean; plist: string }> {
+  if (process.platform === 'win32') {
+    await checkServiceOwner(options.directory, options.plistDirectory, options.registryRunner);
+    const expected = windowsServiceEntryPath(options.directory);
+    const current = await readRegistryValue(WINDOWS_RUN_KEY, WINDOWS_RUN_VALUE, options.registryRunner);
+    if (!current) return { removed: false, plist: expected };
+    const target = parseWindowsRunValue(current);
+    if (!target || !sameWindowsPath(target, expected)) {
+      throw new BrowserError('POLICY_DENIED', 'Refusing to remove a Windows Broker login entry owned by another runtime');
+    }
+    const configPath = path.win32.join(path.win32.resolve(options.directory), 'broker-service.json');
+    const before = await snapshot(configPath, 32768);
+    await (options.stopRunner ?? stopWindowsService)(expected, path.win32.resolve(options.directory));
+    await deleteRegistryValue(WINDOWS_RUN_KEY, WINDOWS_RUN_VALUE, options.registryRunner);
+    await removeWindowsPid(path.win32.resolve(options.directory)).catch(() => {});
+    if (before) await removeInstallationFile(configPath, before, 32768);
+    return { removed: true, plist: expected };
+  }
+  if (process.platform !== 'darwin') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Automatic Broker service is currently implemented for macOS and Windows only');
   await checkServiceOwner(options.directory, options.plistDirectory);
   const plist = path.join(path.resolve(options.plistDirectory ?? servicePlistDirectory()), `${SERVICE_LABEL}.plist`);
   if (!await snapshot(plist, 32768)) return { removed: false, plist };
@@ -128,7 +261,12 @@ export async function uninstallBrokerService(options: { directory: string; plist
   }
 }
 
-export async function serviceIsLoaded(launchctlRunner: (args: string[]) => Promise<void> = launchctl): Promise<boolean> {
+export async function serviceIsLoaded(launchctlRunner: (args: string[]) => Promise<void> = launchctl,
+  registryRunner?: CommandRunner): Promise<boolean> {
+  if (process.platform === 'win32') {
+    const current = await readRegistryValue(WINDOWS_RUN_KEY, WINDOWS_RUN_VALUE, registryRunner).catch(() => undefined);
+    return Boolean(current && parseWindowsRunValue(current));
+  }
   if (process.platform !== 'darwin') return false;
   try {
     await launchctlRunner(['print', `gui/${userInfo().uid}/${SERVICE_LABEL}`]);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { BigIntStats } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserError } from '../../contracts/src/index.js';
+import { secureWindowsPrivatePath, validateWindowsPrivatePath, windowsPipeName } from '../../platform/src/windows.js';
 
 const applicationId = 0x44534842; // DSHB. The lock database contains no user data or tables.
 const inProcess = new Set<string>();
@@ -11,11 +12,16 @@ const busy = () => new BrowserError('BROKER_BUSY', 'Another process owns or is l
 const unsafe = () => new BrowserError('BROKER_STATE_UNSAFE', 'Broker ownership state is unsafe or unavailable; no recovery files were discarded');
 const userId = () => BigInt(process.getuid?.() ?? -1);
 const sameFile = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
+const windows = () => process.platform === 'win32';
 async function statIfExists(file: string): Promise<BigIntStats | undefined> {
   try { return await lstat(file, { bigint: true }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
 }
 function privateFile(stat: BigIntStats): void {
+  if (windows()) {
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.size > 64n * 1024n) throw unsafe();
+    return;
+  }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== userId()
     || stat.mode & 0o077n || stat.size > 64n * 1024n) throw unsafe();
 }
@@ -26,23 +32,42 @@ export interface BrokerOwnership {
   close(): void;
 }
 export async function acquireBrokerOwnership(directory: string): Promise<BrokerOwnership> {
-  if (process.platform === 'win32') throw new BrowserError('UNSUPPORTED_CAPABILITY', 'Windows Broker ownership is not implemented');
   directory = path.resolve(directory);
+  let createdDirectory = false;
+  try { await lstat(directory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw unsafe();
+    createdDirectory = true;
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const dir = await lstat(directory, { bigint: true });
-  if (!dir.isDirectory() || dir.isSymbolicLink() || dir.uid !== userId() || dir.mode & 0o077n) throw unsafe();
-  const ownerKey = `${dir.dev}:${dir.ino}`;
+  if (!dir.isDirectory() || dir.isSymbolicLink()) throw unsafe();
+  if (windows()) {
+    try {
+      if (createdDirectory) await secureWindowsPrivatePath(directory, 'directory');
+      await validateWindowsPrivatePath(directory);
+    }
+    catch { throw unsafe(); }
+  } else if (dir.uid !== userId() || dir.mode & 0o077n) throw unsafe();
+  const ownerKey = windows() ? `win:${directory.toLowerCase()}` : `${dir.dev}:${dir.ino}`;
   if (inProcess.has(ownerKey)) throw busy();
   inProcess.add(ownerKey);
   let db: DatabaseSync | undefined, closed = false;
   try {
     const file = path.join(directory, 'broker-lock.sqlite');
     const initial = await statIfExists(file);
-    if (initial) privateFile(initial);
+    if (initial) {
+      privateFile(initial);
+      if (windows()) await validateWindowsPrivatePath(file).catch(() => { throw unsafe(); });
+    }
     // Only rollback journals from our fixed metadata transaction are eligible for SQLite recovery.
     for (const suffix of ['-journal', '-wal', '-shm']) {
       const sidecar = await statIfExists(file + suffix);
-      if (sidecar) { privateFile(sidecar); if (suffix !== '-journal') throw unsafe(); }
+      if (sidecar) {
+        privateFile(sidecar);
+        if (windows()) await validateWindowsPrivatePath(file + suffix).catch(() => { throw unsafe(); });
+        if (suffix !== '-journal') throw unsafe();
+      }
     }
     let sqlite: typeof import('node:sqlite');
     try { sqlite = await import('node:sqlite'); }
@@ -50,9 +75,13 @@ export async function acquireBrokerOwnership(directory: string): Promise<BrokerO
     // SQLite alone opens/closes this inode: unrelated fd closes can release POSIX record locks.
     db = new sqlite.DatabaseSync(file, { timeout: 0, allowExtension: false });
     const created = await lstat(file, { bigint: true });
-    if (!created.isFile() || created.isSymbolicLink() || created.nlink !== 1n || created.uid !== dir.uid) throw unsafe();
+    if (!created.isFile() || created.isSymbolicLink() || created.nlink !== 1n) throw unsafe();
+    if (windows()) {
+      try { await validateWindowsPrivatePath(file); }
+      catch { throw unsafe(); }
+    } else if (created.nlink !== 1n || created.uid !== dir.uid) throw unsafe();
     if (initial && !sameFile(initial, created)) throw unsafe();
-    if (!initial) await chmod(file, 0o600);
+    if (!initial && !windows()) await chmod(file, 0o600);
     privateFile(await lstat(file, { bigint: true }));
     db.exec('PRAGMA trusted_schema=OFF');
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') throw unsafe();
@@ -70,11 +99,20 @@ export async function acquireBrokerOwnership(directory: string): Promise<BrokerO
       if (closed || !db?.isTransaction) throw unsafe();
       const current = await lstat(file, { bigint: true }); privateFile(current);
       if (!sameFile(locked, current)) throw unsafe();
+      if (windows()) await validateWindowsPrivatePath(file).catch(() => { throw unsafe(); });
     };
     return {
       async prepareSocket(socket) {
-        if (path.resolve(socket) !== path.resolve(directory, 'broker.sock')) throw unsafe();
+        const expected = windows() ? windowsPipeName(directory) : path.resolve(directory, 'broker.sock');
+        if (windows() ? socket !== expected : path.resolve(socket) !== expected) throw unsafe();
         await held();
+        if (windows()) {
+          // Named pipes are created and removed by Windows; never treat a
+          // filesystem entry with this name as a recoverable Unix socket.
+          const status = await probeSocket(socket);
+          if (status === 'live') throw busy();
+          return false;
+        }
         const old = await statIfExists(socket);
         if (!old) return false;
         if (!old.isSocket() || old.isSymbolicLink() || old.uid !== dir.uid || old.nlink !== 1n) throw unsafe();

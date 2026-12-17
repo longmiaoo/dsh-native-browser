@@ -2,6 +2,11 @@
 
 All notable changes will be documented here. The project follows semantic versioning after the first stable release.
 
+## 0.3.0 - 2026-12-17
+
+- Add the Windows installation and runtime path: repo-scoped user ACL validation, Chrome/Edge Native Messaging registry entries, a per-user logon Broker entry, a Named Pipe endpoint and x64/arm64 cross-compiled launcher executables.
+- Add Windows setup, uninstall, diagnostics, upload-policy protection, and CI coverage; preserve the existing macOS/Linux behavior and update documentation for experimental Windows validation status.
+
 ## 0.2.4 - 2026-11-18
 
 - Show the running Broker, loaded Chrome extension and staged files separately from the DSH plugin version. Setup distinguishes component sync, extension loading/reloading and readiness even when an older extension is still connected.

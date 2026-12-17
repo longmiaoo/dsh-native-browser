@@ -14,7 +14,7 @@
 
 
 ```sh
-dsh plugin --profile web add dsh-native-browser@0.2.4 && dsh plugin --profile web exec dsh-native-browser install --browser=chrome
+dsh plugin --profile web add dsh-native-browser@0.3.0 && dsh plugin --profile web exec dsh-native-browser install --browser=chrome
 ```
 
 这条命令安装 DSH bundle，暂存固定扩展目录，注册当前用户的 Native Messaging Host，安装并检查 LaunchAgent Broker，再打开 Chrome 扩展页及 Finder。标准安装启用个人模式后台；已有显式插件审批配置与 DSH 全局权限继续生效。
@@ -29,7 +29,7 @@ Chrome 首次加载需要你确认：在 `chrome://extensions` 开启开发者�
 
 ## 升级
 
-**0.2.4 的组件版本检查**：打开 DSH 侧栏「浏览器」，点「检查连接」并查看「组件版本」。这里分别显示 DSH 插件、正在运行的 Broker、Chrome 实际加载的扩展，以及磁盘上的扩展文件版本。已连接但显示「需更新」时，请按界面提示同步组件或重载扩展。老组件尚未报告版本时显示「未确认」。同步会更新本机服务和扩展文件，Chrome 仍需在扩展管理页手动确认加载或重载。
+**0.3.0 的组件版本检查**：打开 DSH 侧栏「浏览器」，点「检查连接」并查看「组件版本」。这里分别显示 DSH 插件、正在运行的 Broker、Chrome 实际加载的扩展，以及磁盘上的扩展文件版本。已连接但显示「需更新」时，请按界面提示同步组件或重载扩展。老组件尚未报告版本时显示「未确认」。同步会更新本机服务和扩展文件，Chrome 仍需在扩展管理页手动确认加载或重载。
 
 
 Desktop 用户在应用内升级并按 DSH 提示重载，再按配置页的步骤完成同步。CLI/Web 用户可重复安装命令，然后重载 Chrome 扩展及对应的 DSH Profile。固定扩展目录不会跟随 npm 包目录变化。

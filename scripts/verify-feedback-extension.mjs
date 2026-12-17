@@ -47,7 +47,9 @@ export async function verifyFeedbackExtension({ context, worker }) {
           const m=new DOMMatrixReadOnly(getComputedStyle(host).transform);
           window.feedbackSamples.push({x:m.m41+2,y:m.m42+2,time:performance.now()-start});
         }
-        if (performance.now()-start<1500) requestAnimationFrame(sample); else window.feedbackSampling=false;
+        // Continue until the test observes the final position. A fixed sampling
+        // deadline can expire before the worker message reaches a slow CI page.
+        requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
     });

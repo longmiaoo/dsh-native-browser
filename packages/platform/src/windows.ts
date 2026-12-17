@@ -124,8 +124,17 @@ export interface WindowsAclSnapshot {
   rules: WindowsAclRule[];
 }
 
+/** Keep Windows PowerShell 5.1 isolated from a parent PowerShell 7 module path. */
+export function windowsPowerShellEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized = { ...env };
+  for (const key of Object.keys(sanitized)) {
+    if (key.toLowerCase() === 'psmodulepath') delete sanitized[key];
+  }
+  return sanitized;
+}
+
 function powershell(script: string, env: NodeJS.ProcessEnv): Promise<CommandResult> {
-  return defaultCommandRunner('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], env);
+  return defaultCommandRunner('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], windowsPowerShellEnvironment(env));
 }
 
 const aclReadScript = String.raw`

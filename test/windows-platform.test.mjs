@@ -7,7 +7,7 @@ import {
   parseWindowsAcl, readRegistryValue, sameWindowsPath, validateWindowsAcl,
   windowsDefaultManifestDirectory, windowsNativeMessagingRegistryKey, windowsPipeName,
   windowsRunValue, parseWindowsRunValue, windowsServiceEntryPath,
-  parseWindowsProcess,
+  parseWindowsProcess, windowsPowerShellEnvironment,
 } from '../dist/packages/platform/src/windows.js';
 import { defaultDirectory } from '../dist/packages/broker/src/local-state.js';
 import { setupOpenCommands } from '../dist/packages/installer/src/open-setup.js';
@@ -133,4 +133,10 @@ test('Windows process query parsing rejects malformed PID/command data', () => {
     { pid: 42, executable: 'C:\\node.exe', commandLine: 'node cli.mjs' });
   assert.throws(() => parseWindowsProcess('{"pid":0,"executable":"x","commandLine":"x"}'));
   assert.throws(() => parseWindowsProcess('{"pid":"42","executable":"x","commandLine":"x"}'));
+});
+
+test('Windows PowerShell child processes do not inherit a PowerShell 7 module path', () => {
+  const clean = windowsPowerShellEnvironment({ PATH: 'C:\\Windows\\System32', PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules' });
+  assert.equal(clean.PSModulePath, undefined);
+  assert.equal(clean.PATH, 'C:\\Windows\\System32');
 });

@@ -61,8 +61,9 @@ test('Windows filesystem install registers a real executable host and uninstall 
 });
 
 test('Windows Broker uses a named pipe and supports a real client connection', { skip: !windows }, async (t) => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'dsh-win-broker-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const root = await mkdtemp(path.join(tmpdir(), 'dsh-win-broker-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'runtime');
   const state = await localState(directory, true);
   assert.match(state.socket, /^\\\\\.\\pipe\\dsh-native-browser-[a-f0-9]{32}$/);
   const broker = await startBroker({ directory, allowedOrigins: [], accessMode: 'personal' });

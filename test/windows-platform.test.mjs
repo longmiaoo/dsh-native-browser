@@ -57,7 +57,8 @@ test('Windows ACL validation accepts only current user, SYSTEM and Administrator
   const admins = { ...allow, sid: 'S-1-5-32-544' };
   const snapshot = { current, owner: current, protected: true, rules: [allow, system, admins] };
   assert.doesNotThrow(() => validateWindowsAcl(snapshot));
-  assert.throws(() => validateWindowsAcl({ ...snapshot, owner: 'S-1-5-32-544' }), /owner/);
+  assert.doesNotThrow(() => validateWindowsAcl({ ...snapshot, owner: 'S-1-5-32-544' }));
+  assert.throws(() => validateWindowsAcl({ ...snapshot, owner: 'S-1-5-18' }), /owner/);
   assert.throws(() => validateWindowsAcl({ ...snapshot, rules: [...snapshot.rules, { ...allow, sid: 'S-1-1-0' }] }), /unexpected principal/);
   assert.throws(() => validateWindowsAcl({ ...snapshot, rules: [system, admins] }), /write access/);
   assert.throws(() => validateWindowsAcl({ ...snapshot, rules: [{ ...allow, type: 'Deny' }] }), /deny rule/);

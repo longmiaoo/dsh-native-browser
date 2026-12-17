@@ -196,7 +196,10 @@ function hasWriteAccess(rights: string): boolean {
 }
 
 export function validateWindowsAcl(snapshot: WindowsAclSnapshot): void {
-  if (!/^S-\d-\d+(?:-\d+)+$/.test(snapshot.current) || snapshot.owner !== snapshot.current) throw new Error('Windows ACL owner is not the current user');
+  if (!/^S-\d-\d+(?:-\d+)+$/.test(snapshot.current)
+    || (snapshot.owner !== snapshot.current && snapshot.owner !== WINDOWS_ADMINISTRATORS_SID)) {
+    throw new Error('Windows ACL owner is not an allowed user');
+  }
   let currentCanWrite = false;
   for (const rule of snapshot.rules) {
     if (!allowedWindowsSid(rule.sid, snapshot.current)) throw new Error(`Windows ACL grants access to an unexpected principal: ${rule.sid}`);
